@@ -20,6 +20,7 @@
 - **主流框架风格 API（思想借鉴·独立实现）**：`Route` / `DB` / `Model` / `View` / `Middleware` 等心智模型与主流框架一致，降低学习与迁移成本；内核为自主研发，非任何框架的 fork。
 - **自带测试与压测基座**：零依赖单元测试运行器（无需安装 PHPUnit）+ 零依赖 HTTP 压测工具，CI 一键跑绿。
 - **中文优先，注释详尽**：公共 API 与关键路径均配清晰中文注释，并附 29 章中文手册与自建文档站，对非英语开发者极度友好。
+- **AI 原生（零依赖）**：内置 `Mtphp\Ai\`，开箱即用地集成大模型——网关（兼容 OpenAI / DeepSeek / 通义千问等）、SSE 流式、结构化抽取、多模态视觉、Embeddings、向量检索（RAG）、工具调用 Agent、语义缓存、多供应商故障转移，并配套 `ai:config` / `ai:ping` / `ai:chat` / `ai:doc` / `make:ai` / `mcp` 等命令，让 PHP 框架在 AI 时代直接有竞争力。
 
 ## 目录速览
 
@@ -89,4 +90,36 @@ php bin/server.php              # 默认 0.0.0.0:9501
 ```
 
 文档源就是根目录的 `使用手册.md`，按二级标题（`##`）自动切分为章节并生成左菜单，手册与网站同源、永不失同步。
+
+## AI 原生能力（Mtphp\Ai）
+
+mtphp 不只是"能调一个 HTTP 接口"，而是把 AI 做成了**框架一等公民**，且**零依赖**（复用自带 `Mtphp\Http\Client`，无需 Guzzle）。网关兼容 OpenAI / DeepSeek / 通义千问（dashscope）等主流供应商。
+
+**核心组件**（`Mtphp\Ai\`）：
+
+- **`Gateway`**：兼容 OpenAI 接口的聊天网关；支持 **SSE 流式**、**JSON 结构化抽取**（`structured()`，含供应商不支持时的正则兜底）、**Embeddings 向量化**（按供应商 `batch_size` 自动拆分）、**多模态视觉对话**（`vision()`，图片自动 base64 编码）；
+- **`VectorStore`**：向量检索（内存 / 文件 / Redis / MySQL 四种后端），支撑 RAG 与语义缓存；
+- **`Agent`**：工具调用（tool calling）智能体，支持系统提示词与多轮记忆，把你的业务接口变成 Agent 的工具箱；
+- **`SemanticCache`**：按语义相似度命中历史回答，省 token、降延迟；
+- **`FallbackGateway`**：多供应商故障转移（openai → deepseek → 通义…），任一失败自动切下一个；
+- **`Manager`** + **`ai()` 助手** + **`config/ai.php`**：一行 `ai()->provider()->chat(...)` 即可调用；并内置 `summarize()` / `translate()` / `classify()` / `extract()` 等高频任务便捷方法。
+
+**可靠性加固**：TLS 校验默认开启；对 `429`/`5xx` 按指数退避自动重试（尊重 `Retry-After`）；回收 token 用量（`getLastUsage()`）；可注入 PSR-3 或 `callable` 日志器做全链路可观测。
+
+**命令行**（详见 `使用手册.md` 第 29 章）：
+
+```bash
+php bin/mtphp ai:config --provider=dashscope --key=sk-xxx --model=qwen-plus   # 快速配置（写入 .env）
+php bin/mtphp ai:ping                                                         # 连通性/密钥自检（耗时+token）
+php bin/mtphp ai:chat --message="用一句话介绍 mtphp" --stream                 # 对话/验证
+php bin/mtphp ai:chat --message="描述这张图" --image=./screenshot.png         # 多模态视觉问答
+php bin/mtphp ai:doc --index && php bin/mtphp ai:doc --ask="如何定义路由？"   # 文档 RAG 助手
+php bin/mtphp make:ai --desc="用户列表接口，支持分页" --name=User             # 自然语言生成代码（六类）
+php bin/mtphp make:ai --type=model --desc="文章模型" --name=Post -m           # 生成模型并联动建表迁移
+php bin/mtphp mcp                                                             # 启动 MCP 服务，对接 Claude/Cursor
+```
+
+**`make:ai` 支持六类脚手架**：`controller` / `model` / `middleware` / `command` / `job` / `seed`，每类都有针对性系统提示词与落地目录；生成后自动 `php -l` 校验，采用"先写临时文件、校验通过才落盘"策略——语法错误只展示、绝不覆盖已有好文件。
+
+**`mcp` 内置工具**：`mtphp_list_routes` / `mtphp_make_model` / `mtphp_run_migration` / `mtphp_explain_error` / `mtphp_read_file`（带目录穿越防护）/ `mtphp_run_sql`（只读 SQL 白名单，杜绝误删改）/ `mtphp_ai_chat`（让 AI 编程助手直接调用已配置大模型）。
 

@@ -486,9 +486,36 @@ if (!function_exists('api_paginate')) {
                 'total'        => $paginator->total(),
                 'per_page'     => $paginator->perPage(),
                 'current_page' => $paginator->currentPage(),
-                'last_page'    => $paginator->lastPage(),
-            ],
-            'request_id' => request_id(),
-        ], 200);
+            'last_page'    => $paginator->lastPage(),
+        ],
+        'request_id' => request_id(),
+    ], 200);
+}
+
+if (!function_exists('ai')) {
+    /**
+     * 取得 AI 组件管理器（从 config('ai') 构建；无应用上下文时退回内置默认配置）
+     *
+     * 用法：
+     *   ai()->provider()->chat([['role'=>'user','content'=>'你好']]);
+     *   ai()->agent($registry)->run('把订单 123 改为已发货');
+     *   ai()->semanticCache()->ask([['role'=>'user','content'=>'什么是路由？']]);
+     */
+    function ai(): \Mtphp\Ai\Manager
+    {
+        $app = \Mtphp\App::instance();
+        $cfg = $app !== null ? (array) $app->config()->get('ai', []) : [];
+        $root = $app !== null ? $app->root() : (string) getcwd();
+        $mgr = new \Mtphp\Ai\Manager($cfg, $root);
+        // 在应用/CLI 上下文下，默认接入框架日志器，使 AI 网关具备可观测性
+        if ($app !== null) {
+            try {
+                $mgr->setLogger(logger());
+            } catch (\Throwable $e) {
+                // 日志器不可用时静默降级
+            }
+        }
+        return $mgr;
     }
+}
 }

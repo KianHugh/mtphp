@@ -72,5 +72,11 @@ $console->add(new \Mtphp\Console\Commands\MakeController());
 $console->add(new \Mtphp\Console\Commands\MakeMigration());
 $console->add(new \Mtphp\Console\Commands\MakeModel());
 $console->add(new \Mtphp\Console\Commands\MakeMiddleware());
+$console->add(new \Mtphp\Console\Commands\AiConfigCommand());
+$console->add(new \Mtphp\Console\Commands\AiChatCommand());
+$console->add(new \Mtphp\Console\Commands\AiDocCommand());
+$console->add(new \Mtphp\Console\Commands\AiPingCommand());
+$console->add(new \Mtphp\Console\Commands\MakeAiCommand());
+$console->add(new \Mtphp\Console\Commands\McpCommand());
 
 exit($console->run($argv));

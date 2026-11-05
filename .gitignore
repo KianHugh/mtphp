@@ -8,6 +8,9 @@
 !/runtime/views/.gitkeep
 !/runtime/logs/.gitkeep
 
+# AI 文档 RAG 向量索引（ai:doc --index 运行时生成，含本地文档嵌入，勿提交）
+/runtime/ai_doc_vectors.json
+
 # 密钥 / 凭证：切勿提交（含 SSH / 隧道私钥）
 .ssh/
 
