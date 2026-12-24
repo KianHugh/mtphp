@@ -1,0 +1,36 @@
+mtphp — 零依赖、零配置即可用的现代 PHP 框架（MIT，版权 武汉麦麦心选）。核心命名空间 Mtphp\（mtphp/），应用 App\（app/）。支持 FPM 与 Swoole 常驻内存双模式，仅依赖 PHP 内置扩展。
+
+# 项目导航（重点文件，供 LLM 优先读取）
+- AGENTS.md                 —— 给 AI 的框架速览（应用开发版）：装好框架后复制到项目根目录，AI 工具自动读取；`php bin/mtphp ai:init` 一键分发
+- README.md                 —— 快速开始、安装、Hello World
+- 使用手册.md               —— 完整中文手册（文档站 http://mtphp.msiyu.com/docs 的源）
+- DESIGN.md                 —— 总体设计方案（架构、目录、组件、路线图）
+- LLMS.md                   —— 本仓库给 AI 的协作指南（约束 + 改动清单）
+- composer.json             —— PSR-4 映射 Mtphp\ → mtphp/，含 helpers.php，MIT
+- mtphp/App.php             —— 应用引导 / 生命周期
+- mtphp/Container.php       —— IoC 容器 + 依赖注入（反射按类缓存）
+- mtphp/Router.php,Route.php—— 路由匹配 + 编译缓存，门面式注册
+- mtphp/Http/               —— Request / Response + 安全中间件(SecurityHeaders/Csrf)
+- mtphp/Database/           —— Connection(读写分离)/Query/Transaction/Model/Pool/DB
+- mtphp/View/               —— Template(编译缓存)/Compiler（{{ }}、@if、布局两遍渲染）
+- mtphp/Auth,Queue,Mail,Events,Console,Migration,Scheduling,… —— 组件
+- app/                      —— 业务应用（Controllers/Models/Middleware/Views/Routes/Seeders）
+- config/                   —— 配置文件（app/database/route/log/cache…）
+- database/                 —— 迁移与种子
+- public/index.php          —— 唯一 Web 入口
+- runtime/                  —— 运行时生成（路由缓存/模板编译/日志），gitignore
+- tests/run.php             —— 零依赖测试运行器，跑 `php tests/run.php` 验证
+- bin/mtphp                 —— CLI 入口（migrate/schedule:run/serve/key:generate…）
+- bin/bench.php             —— 零依赖 HTTP 压测
+
+# 给 AI 的硬性约束
+- 商标红线：模板只称"Blade 风格·思想借鉴·独立实现"，严禁命名/宣称 Blade、兼容/仿 Laravel/ThinkPHP；命名空间固定 Mtphp\。
+- 保持零依赖：不引入新第三方 Composer 运行时依赖。
+- 不动版权头与 license 字段（除非用户要求）。
+- 改动后运行 `php tests/run.php` 确认全绿。
+- 不提交 .ssh/、runtime/、config 真实密钥（已 gitignore）。
+
+# 典型任务
+- 新页面：路由(routes.php)+控制器(Controllers)+视图(Views)
+- 新数据表：database/migrations + `php bin/mtphp migrate`
+- 新 CLI/计划任务：注册子命令 / 调度（cron 表达式）
