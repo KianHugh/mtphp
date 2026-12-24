@@ -3,7 +3,17 @@
 本文件记录 MTPHP 的所有重要变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。
 
-## [未发布]
+## [1.2.0] - 2026-12-24
+
+### 新增（多数据库驱动）
+- 新增 `Mtphp\Database\Drivers\` 驱动抽象层（`DriverInterface` / `DriverFactory` + `MysqlDriver` / `PgsqlDriver` / `SqliteDriver` / `SqlsrvDriver`），按 `driver` 键自动适配 DSN、标识符引用、分页写法、UPSERT 方言与自增主键取法；未配置时默认回退 MySQL，保持向后兼容。SQL Server 依赖 `pdo_sqlsrv` 扩展。
+
+### 新增（多结果集）
+- 新增 `Mtphp\Database\MultiResultConnector` 可选契约，支持存储过程 / 批处理返回多个结果集（`[结果集1, 结果集2, ...]`）；未实现的连接器回退为「单结果集包一层」，不破坏既有第三方实现。
+
+### 新增（约定式多应用路由）
+- 新增 `Mtphp\Routing\ControllerResolver`：显式路由未命中时，按目录约定把 `/{应用}/{控制器路径}/{动作}` 映射到多应用 / 多级控制器，支持斜杠与点号两种层级分隔符，采用「存在性探测」兼容多种写法。
+- 视图按当前应用隔离（`Template::setCurrentApp`），常驻内存模式下请求结束复位，避免跨请求串应用；在 `config/route.php` 通过 `multi_app` 配置启用。
 
 ### 新增（AI 协作文档）
 - 新增 `AGENTS.md`：面向 AI 编程助手（Claude Code / Cursor / Codex 等）的**框架速览与应用开发指南**。涵盖两种项目形态（源码仓库 / Composer 依赖安装）的目录对照、请求生命周期、路由/控制器/视图/数据库/模型/中间件/鉴权/队列/迁移/计划任务/AI 能力的准确代码速查、编码规范、硬性约束（商标表述红线、零依赖、版权）、验证方式与常见坑。用户安装框架后把它放到项目根目录，AI 即可零上下文正确开发业务功能。
