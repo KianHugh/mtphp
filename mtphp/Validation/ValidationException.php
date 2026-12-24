@@ -5,12 +5,10 @@ declare(strict_types=1);
 
 namespace Mtphp\Validation;
 
-use RuntimeException;
-
 /**
  * 校验失败异常（validate() 助手在校验不通过时抛出）
  */
-class ValidationException extends RuntimeException
+class ValidationException extends \RuntimeException
 {
     /** @var array<string,list<string>> */
     protected array $errors;

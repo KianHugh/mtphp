@@ -643,7 +643,7 @@ class Query
     public function whereFullText(string|array $columns, string $value, string $mode = 'natural'): self
     {
         $cols    = is_array($columns) ? $columns : [$columns];
-        $quoted  = array_map($this->quoteColumn(...), $cols);
+        $quoted  = array_map(fn (string $c): string => $this->quoteColumn($c), $cols);
         $colList = implode(', ', $quoted);
         $against = strtolower($mode) === 'boolean' ? 'IN BOOLEAN MODE' : 'IN NATURAL LANGUAGE MODE';
         $sql     = "MATCH ({$colList}) AGAINST (? {$against})";
@@ -654,7 +654,7 @@ class Query
     public function orWhereFullText(string|array $columns, string $value, string $mode = 'natural'): self
     {
         $cols    = is_array($columns) ? $columns : [$columns];
-        $quoted  = array_map($this->quoteColumn(...), $cols);
+        $quoted  = array_map(fn (string $c): string => $this->quoteColumn($c), $cols);
         $colList = implode(', ', $quoted);
         $against = strtolower($mode) === 'boolean' ? 'IN BOOLEAN MODE' : 'IN NATURAL LANGUAGE MODE';
         $sql     = "MATCH ({$colList}) AGAINST (? {$against})";

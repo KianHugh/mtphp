@@ -9,6 +9,17 @@ use Mtphp\App;
 use Mtphp\Http\Response;
 use Mtphp\View\Template;
 
+// PHP 8.0 兼容：array_is_list() 为 PHP 8.1 引入，8.0 下提供等价实现（零依赖）
+if (!function_exists('array_is_list')) {
+    function array_is_list(array $array): bool
+    {
+        if ($array === []) {
+            return true;
+        }
+        return array_keys($array) === range(0, count($array) - 1);
+    }
+}
+
 if (!function_exists('response')) {
     /**
      * 创建响应（链式：response()->json($data) / response($html)）
@@ -35,8 +46,10 @@ if (!function_exists('abort')) {
      *
      *   abort(404);
      *   abort(403, '无权限');
+     *
+     * @return never（PHP 8.0 无 never 返回类型，此处仅以注解标注，实际总是抛异常）
      */
-    function abort(int $code, string $message = ''): never
+    function abort(int $code, string $message = ''): void
     {
         throw new \Mtphp\Exception\HttpException($code, $message);
     }

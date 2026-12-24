@@ -50,7 +50,37 @@ class SqliteConnector implements Connector, \Mtphp\Database\MultiResultConnector
         $s = $this->pdo->prepare($sql);
         $this->bindTyped($s, $b);
         $s->execute();
-        return $s->fetchAll();
+
+        // PHP 8.0 的 pdo_sqlite 一律以字符串返回列值，8.1+ 起按列原生类型返回 int/float。
+        // 仅在 8.0 下于取行前依据 getColumnMeta() 的 native_type 还原数值列，保证与 8.1+ 行为一致。
+        $types = [];
+        if (PHP_VERSION_ID < 80100) {
+            for ($i = 0, $n = $s->columnCount(); $i < $n; $i++) {
+                $meta = $s->getColumnMeta($i);
+                if (is_array($meta) && isset($meta['name'])) {
+                    $types[$meta['name']] = $meta['native_type'] ?? 'string';
+                }
+            }
+        }
+
+        $rows = $s->fetchAll();
+        if ($types !== [] && $rows !== []) {
+            foreach ($rows as &$row) {
+                foreach ($types as $col => $type) {
+                    if (!array_key_exists($col, $row) || !is_string($row[$col]) || !is_numeric($row[$col])) {
+                        continue;
+                    }
+                    if ($type === 'integer') {
+                        $row[$col] = (int) $row[$col];
+                    } elseif ($type === 'double') {
+                        $row[$col] = (float) $row[$col];
+                    }
+                }
+            }
+            unset($row);
+        }
+
+        return $rows;
     }
 
     /**

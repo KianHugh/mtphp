@@ -14,7 +14,6 @@ use Mtphp\Database\Schema\Blueprint;
 use Mtphp\Database\Schema\Schema;
 use Mtphp\Testing\Assert;
 use Mtphp\Testing\TestCase;
-use PDO;
 use function Tests\sqliteResolver;
 
 class QueryFromSubTest extends TestCase

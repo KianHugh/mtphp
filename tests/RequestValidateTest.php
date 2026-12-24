@@ -18,6 +18,7 @@ class RequestValidateTest extends TestCase
         $r = new Request();
         $set = static function (string $prop, $val) use ($r): void {
             $p = new \ReflectionProperty(Request::class, $prop);
+            $p->setAccessible(true);
             $p->setValue($r, $val);
         };
         $set('query', $query);
