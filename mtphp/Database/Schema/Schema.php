@@ -7,12 +7,16 @@ namespace Mtphp\Database\Schema;
 
 use Mtphp\Database\Connector;
 use Mtphp\Database\DB;
+use Mtphp\Database\Drivers\DriverFactory;
 
 /**
  * Schema 静态门面（零依赖，思想借鉴主流框架的 Schema 外观）
  *
  * 直接把建表/改表/删表意图下发到当前数据库连接。通过 DB::connection() 拿连接，
  * 因此与 Query / Model 共用同一套连接获取策略（FPM 用缓存连接，Swoole 用协程连接池）。
+ *
+ * 各数据库的建表语法差异由驱动负责（见 Mtphp\Database\Drivers），
+ * 本类只负责「拿连接 → 交给驱动编译 → 执行」。
  *
  * 用法：
  *   use Mtphp\Database\Schema\Schema;
@@ -31,10 +35,10 @@ class Schema
         return DB::connection();
     }
 
-    protected static function driver(): string
+    protected static function driver(): \Mtphp\Database\Drivers\DriverInterface
     {
         $conn = self::connection();
-        return method_exists($conn, 'getDriver') ? $conn->getDriver() : 'mysql';
+        return DriverFactory::make($conn->getDriver());
     }
 
     /**
@@ -44,8 +48,7 @@ class Schema
     {
         $bp = new Blueprint($table);
         $callback($bp);
-        $grammar = new Grammar();
-        foreach ($grammar->compileCreate($bp, self::driver()) as $sql) {
+        foreach (self::driver()->compileCreate($bp) as $sql) {
             self::connection()->statement($sql);
         }
     }
@@ -57,8 +60,7 @@ class Schema
     {
         $bp = new Blueprint($table);
         $callback($bp);
-        $grammar = new Grammar();
-        foreach ($grammar->compileAlter($bp, self::driver()) as $sql) {
+        foreach (self::driver()->compileAlter($bp) as $sql) {
             self::connection()->statement($sql);
         }
     }
@@ -68,7 +70,7 @@ class Schema
      */
     public static function drop(string $table): void
     {
-        self::connection()->statement((new Grammar())->compileDrop($table, false, self::driver()));
+        self::connection()->statement(self::driver()->compileDrop($table, false));
     }
 
     /**
@@ -76,7 +78,7 @@ class Schema
      */
     public static function dropIfExists(string $table): void
     {
-        self::connection()->statement((new Grammar())->compileDrop($table, true, self::driver()));
+        self::connection()->statement(self::driver()->compileDrop($table, true));
     }
 
     /**
@@ -85,7 +87,7 @@ class Schema
     public static function hasTable(string $table): bool
     {
         try {
-            self::connection()->select('SELECT 1 FROM `' . $table . '` LIMIT 1');
+            self::connection()->select(self::driver()->compileHasTable($table));
             return true;
         } catch (\Throwable $e) {
             return false;

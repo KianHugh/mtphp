@@ -26,6 +26,14 @@ class Template
 
     protected static ?string $cachePath = null;
 
+    /**
+     * 当前请求所属的应用名（多应用场景；null = 默认应用）
+     *
+     * 约定式路由命中多应用控制器时由 App 设置，
+     * 使视图优先在 app/<应用名>/Views 中查找，实现应用间视图隔离。
+     */
+    protected static ?string $currentApp = null;
+
     /** 当前渲染的数据作用域（供 @include / @component 继承） */
     protected static ?array $currentData = null;
 
@@ -45,6 +53,36 @@ class Template
     {
         self::$viewsPath = rtrim($viewsPath, '/\\');
         self::$cachePath = rtrim($cachePath, '/\\');
+    }
+
+    /**
+     * 复位视图/缓存目录（回到由 App 推导的默认值）
+     *
+     * 主要用于测试隔离：某个用例用 setPaths() 指定了临时目录后，
+     * 用例结束应复位，避免影响后续用例。
+     */
+    public static function resetPaths(): void
+    {
+        self::$viewsPath = null;
+        self::$cachePath = null;
+    }
+
+    /**
+     * 设置当前应用名（多应用视图隔离；null = 默认应用）
+     *
+     * 设置后，模板优先在 app/<应用名>/Views 中查找，找不到再回落到 app/Views。
+     */
+    public static function setCurrentApp(?string $app): void
+    {
+        self::$currentApp = $app;
+    }
+
+    /**
+     * 当前应用名（null = 默认应用）
+     */
+    public static function currentApp(): ?string
+    {
+        return self::$currentApp;
     }
 
     protected static function paths(): void
@@ -137,10 +175,10 @@ class Template
         // 编译布局：@yield 处内联区块/默认已编译 PHP（子模板优先，布局默认兜底）
         $layoutCompiled = Compiler::compileLayout($layoutSrc, $sectionsPhp, $yieldsPhp);
         $cache = self::writeLayoutCache(
-            '_layout_' . md5($template . '|' . $extends),
+            '_layout_' . md5((self::$currentApp ?? '') . '|' . $template . '|' . $extends),
             $layoutCompiled,
-            (int) filemtime(self::$viewsPath . '/' . self::rel($template) . '.tpl'),
-            (int) filemtime(self::$viewsPath . '/' . self::rel($extends) . '.tpl')
+            (int) filemtime(self::locate($template) ?? (self::$viewsPath . '/' . self::rel($template) . '.tpl')),
+            (int) filemtime(self::locate($extends) ?? (self::$viewsPath . '/' . self::rel($extends) . '.tpl'))
         );
 
         return self::emit($cache, $data);
@@ -259,7 +297,46 @@ class Template
     protected static function viewExists(string $template): bool
     {
         self::paths();
-        return is_file(self::$viewsPath . '/' . self::rel($template) . '.tpl');
+        return self::locate($template) !== null;
+    }
+
+    /**
+     * 定位模板源文件
+     *
+     * 多应用场景按以下顺序查找（先命中先用），从而实现应用间视图隔离
+     * （各应用可有自己的同名模板）：
+     *   1. app/<应用名>/Views/<模板>.tpl   —— 与控制器目录约定一致（app/Api/Controllers/…）
+     *   2. app/Views/<应用名>/<模板>.tpl   —— 兼容写法
+     *   3. app/Views/<模板>.tpl             —— 默认应用回落
+     */
+    protected static function locate(string $template): ?string
+    {
+        $rel = self::rel($template) . '.tpl';
+
+        if (self::$currentApp !== null) {
+            $appFile = self::appViewsBase() . '/' . self::$currentApp . '/Views/' . $rel;
+            if (is_file($appFile)) {
+                return $appFile;
+            }
+
+            $altFile = self::$viewsPath . '/' . self::$currentApp . '/' . $rel;
+            if (is_file($altFile)) {
+                return $altFile;
+            }
+        }
+
+        $file = self::$viewsPath . '/' . $rel;
+        return is_file($file) ? $file : null;
+    }
+
+    /**
+     * 应用根目录（app/），用于定位 app/<应用名>/Views
+     *
+     * viewsPath 形如 <root>/app/Views，其上级目录即应用根目录。
+     */
+    protected static function appViewsBase(): string
+    {
+        return dirname(str_replace('\\', '/', self::$viewsPath));
     }
 
     /**
@@ -275,9 +352,9 @@ class Template
      */
     protected static function loadSrc(string $template): string
     {
-        $file = self::$viewsPath . '/' . self::rel($template) . '.tpl';
-        if (!is_file($file)) {
-            throw new \RuntimeException("模板不存在：{$file}");
+        $file = self::locate($template);
+        if ($file === null) {
+            throw new \RuntimeException("模板不存在：" . self::$viewsPath . '/' . self::rel($template) . '.tpl');
         }
         $src = (string) file_get_contents($file);
         if ($src === '') {
@@ -346,8 +423,8 @@ class Template
      */
     protected static function compileToCache(string $template, string $src): string
     {
-        $cache   = self::$cachePath . '/' . self::rel($template) . '.php';
-        $srcFile = self::$viewsPath . '/' . self::rel($template) . '.tpl';
+        $srcFile = self::locate($template) ?? (self::$viewsPath . '/' . self::rel($template) . '.tpl');
+        $cache   = self::$cachePath . '/' . self::cacheRel($template) . '.php';
         if (!is_file($cache) || filemtime($cache) < filemtime($srcFile)) {
             $dir = dirname($cache);
             if (!is_dir($dir)) {
@@ -356,6 +433,20 @@ class Template
             file_put_contents($cache, Compiler::compile($src));
         }
         return $cache;
+    }
+
+    /**
+     * 编译缓存的相对路径
+     *
+     * 多应用场景按应用分子目录，避免不同应用的同名模板互相覆盖缓存。
+     */
+    protected static function cacheRel(string $template): string
+    {
+        $rel = self::rel($template);
+        if (self::$currentApp !== null) {
+            return self::$currentApp . '/' . $rel;
+        }
+        return $rel;
     }
 
     /**

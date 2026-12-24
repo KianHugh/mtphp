@@ -12,7 +12,7 @@ namespace Mtphp\Database;
  * 注意：本类不 type-hint Swoole 具体类（仅以 object 接收），
  *       以便在没有安装 Swoole 扩展的机器（如 Windows 开发机）上也能正常加载与 lint。
  */
-class CoroutineConnection implements Connector
+class CoroutineConnection implements Connector, MultiResultConnector
 {
     protected object $mysql;
 
@@ -27,6 +27,17 @@ class CoroutineConnection implements Connector
     public function getPrefix(): string
     {
         return $this->prefix;
+    }
+
+    /**
+     * 底层协程客户端类型
+     *
+     * Swoole 协程客户端当前只提供 MySQL 协议实现，
+     * 故驱动名固定为 mysql（Query / Schema 据此选择方言）。
+     */
+    public function getDriver(): string
+    {
+        return 'mysql';
     }
 
     public function getPdo(): ?\PDO
@@ -61,6 +72,20 @@ class CoroutineConnection implements Connector
     {
         $result = $this->exec($sql, $bindings);
         return is_array($result) ? $result : [];
+    }
+
+    /**
+     * 多结果集查询
+     *
+     * Swoole 协程 MySQL 的 prepare 结果集只暴露首个结果集，
+     * 因此这里返回单元素数组（与 Connector 契约的兜底语义一致）。
+     *
+     * @return list<list<array<string,mixed>>>
+     */
+    public function selectSets(string $sql, array $bindings = []): array
+    {
+        $rows = $this->select($sql, $bindings);
+        return [$rows];
     }
 
     public function statement(string $sql, array $bindings = []): bool

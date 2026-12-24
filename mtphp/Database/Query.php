@@ -3,11 +3,16 @@ declare(strict_types=1);
 
 namespace Mtphp\Database;
 
+use Mtphp\Database\Drivers\DriverFactory;
+
 /**
  * 链式查询构造器
  *
  * 使用：DB::table('user')->where('id', 4)->orderBy('id','desc')->limit(10)->get()
  * 全部参数化，防 SQL 注入。
+ *
+ * 各数据库的方言差异（标识符引用、LIMIT 写法、UPSERT、JSON 提取等）
+ * 统一由 Mtphp\Database\Drivers 下的驱动负责，本类只面向驱动编程。
  */
 class Query
 {
@@ -53,10 +58,30 @@ class Query
     /** @var 'UPDATE'|'SHARE'|null 悲观锁模式（仅 SELECT 生效，须置于事务内） */
     protected ?string $lockMode = null;
 
+    /** 主键列名（供驱动取自增主键时使用；默认 id，可由 Model 覆盖） */
+    protected string $primaryKey = 'id';
+
+    /**
+     * 设置主键列名（Model 会把自己的主键传给 Query）
+     */
+    public function setPrimaryKey(string $key): self
+    {
+        $this->primaryKey = $key;
+        return $this;
+    }
+
     public function __construct(Connector $connection, string $prefix = '')
     {
         $this->connection = $connection;
         $this->prefix     = $prefix;
+    }
+
+    /**
+     * 当前连接的驱动实例（负责各方言的标识符引用等差异）
+     */
+    protected function driver(): \Mtphp\Database\Drivers\DriverInterface
+    {
+        return DriverFactory::make($this->connection->getDriver());
     }
 
     public function table(string $table): self
@@ -416,8 +441,7 @@ class Query
      */
     public function inRandomOrder(): self
     {
-        $fn = $this->connection->getDriver() === 'sqlite' ? 'RANDOM()' : 'RAND()';
-        return $this->orderByRaw($fn);
+        return $this->orderByRaw($this->driver()->randomFunction());
     }
 
     /**
@@ -503,13 +527,7 @@ class Query
      */
     protected function jsonExtract(string $column, string $path): string
     {
-        $col  = $this->quoteColumn($column);
-        $norm = str_starts_with($path, '$') ? $path : '$.' . $path;
-        $norm = str_replace("'", "''", $norm);
-        if (strtolower($this->connection->getDriver()) === 'mysql') {
-            return "JSON_EXTRACT({$col}, '{$norm}')";
-        }
-        return "json_extract({$col}, '{$norm}')";
+        return $this->driver()->jsonExtract($column, $path);
     }
 
     /**
@@ -523,7 +541,7 @@ class Query
     {
         $expr = $this->jsonExtract($column, $path);
         if (is_int($value) || is_float($value)) {
-            $expr = "CAST({$expr} AS REAL)";
+            $expr = $this->driver()->jsonCast($expr);
         }
         return $expr;
     }
@@ -909,31 +927,16 @@ class Query
         if ($this->fields === ['*']) {
             return $distinct . '*';
         }
-        return $distinct . implode(', ', array_map(function (string $f): string {
-            if ($f === '*') {
-                return '*';
-            }
-            // 纯列名才加反引号；聚合/表达式（含括号、空格、点号等）原样输出，避免 COUNT(*) 被误包裹
-            if (preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $f)) {
-                return "`{$f}`";
-            }
-            return $f;
-        }, $this->fields));
+        return $distinct . implode(', ', $this->driver()->quoteFields($this->fields));
     }
 
     /**
-     * 列名引用：纯列名加反引号；带点号的限定列（如 `o.total`）逐段加反引号；
-     * 表达式（含括号/已带反引号）原样输出，避免 COUNT(*) 被误包裹。
+     * 列名引用：委托驱动处理（MySQL/SQLite 反引号、PostgreSQL 双引号、SQL Server 方括号）；
+     * 表达式（含括号 / 星号）原样输出，避免 COUNT(*) 被误包裹。
      */
     protected function quoteColumn(string $col): string
     {
-        if ($col === '*' || str_contains($col, '(') || str_contains($col, '`')) {
-            return $col;
-        }
-        if (str_contains($col, '.')) {
-            return implode('.', array_map(fn (string $seg): string => "`{$seg}`", explode('.', $col)));
-        }
-        return '`' . $col . '`';
+        return $this->driver()->quoteColumn($col);
     }
 
     /** @return array{0:string,1:list<mixed>} */
@@ -1091,8 +1094,8 @@ class Query
             if ($i > 0) {
                 $sql .= " $bool ";
             }
-            // 纯列名才加反引号；聚合/表达式（含括号、星号）原样输出
-            $quoted = preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $col) ? "`{$col}`" : $col;
+            // 纯列名才加引号；聚合/表达式（含括号、星号）原样输出
+            $quoted = preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $col) ? $this->quoteColumn($col) : $col;
             if ($op === 'BETWEEN') {
                 $vals   = (array) $val;
                 $cast1  = (is_int($vals[0] ?? null) || is_float($vals[0] ?? null)) ? 'CAST(? AS INTEGER)' : '?';
@@ -1113,20 +1116,22 @@ class Query
     /** @return array{0:string,1:list<mixed>} */
     public function compile(): array
     {
+        $driver = $this->driver();
+
         if ($this->fromSub !== null) {
-            $alias = $this->fromSub['alias'] !== null ? " AS `{$this->fromSub['alias']}`" : '';
+            $alias = $this->fromSub['alias'] !== null ? ' AS ' . $driver->quoteIdentifier($this->fromSub['alias']) : '';
             $from  = "({$this->fromSub['sql']}){$alias}";
             $binds = $this->fromSub['bindings'];
         } else {
-            $from  = "`{$this->table}`";
+            $from  = $driver->quoteTable($this->table);
             $binds = [];
         }
         $sql = 'SELECT ' . $this->selectClause() . ' FROM ' . $from;
         foreach ($this->joins as $j) {
             if ($j[0] === 'CROSS') {
-                $sql .= " CROSS JOIN `{$j[1]}`";
+                $sql .= ' CROSS JOIN ' . $driver->quoteTable($j[1]);
             } else {
-                $sql .= " {$j[0]} JOIN `{$j[1]}` ON {$j[2]}";
+                $sql .= " {$j[0]} JOIN " . $driver->quoteTable($j[1]) . " ON {$j[2]}";
             }
         }
         [$whereSql, $whereBinds] = $this->whereSqlAndBindings();
@@ -1135,7 +1140,7 @@ class Query
 
         if (!empty($this->groups)) {
             $parts = array_map(
-                fn (string $g): string => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $g) ? "`{$g}`" : $g,
+                fn (string $g): string => preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $g) ? $driver->quoteIdentifier($g) : $g,
                 $this->groups
             );
             $sql .= ' GROUP BY ' . implode(', ', $parts);
@@ -1147,7 +1152,9 @@ class Query
             $binds  = array_merge($binds, $havingBinds);
         }
 
-        if (!empty($this->orders)) {
+        $hasOrder = !empty($this->orders);
+
+        if ($hasOrder) {
             $parts = [];
             foreach ($this->orders as $o) {
                 if ($o[0] === 'RAW') {
@@ -1162,8 +1169,14 @@ class Query
             }
             $sql  .= ' ORDER BY ' . implode(', ', $parts);
         }
-        if ($this->limit !== null) {
-            $sql .= $this->offset ? " LIMIT {$this->offset}, {$this->limit}" : " LIMIT {$this->limit}";
+
+        // 分页：LIMIT 写法由驱动决定（SQL Server 用 OFFSET/FETCH，需配合 ORDER BY）
+        if ($this->limit !== null || $this->offset > 0) {
+            if ($driver->requiresOrderByForLimit() && !$hasOrder) {
+                // SQL Server 的 OFFSET/FETCH 必须有 ORDER BY，用常量列补一条
+                $sql .= ' ORDER BY (SELECT 1)';
+            }
+            $sql .= $driver->compileLimit($this->limit, $this->offset);
         }
         if ($this->lockMode !== null) {
             $sql .= ' FOR ' . $this->lockMode;
@@ -1342,7 +1355,7 @@ class Query
      */
     public function sum(string $column): float
     {
-        $this->fields = ["SUM(`$column`) AS _a"];
+        $this->fields = ["SUM(" . $this->quoteColumn($column) . ") AS _a"];
         $row = $this->find();
         return (float) ($row['_a'] ?? 0);
     }
@@ -1352,7 +1365,7 @@ class Query
      */
     public function avg(string $column): float
     {
-        $this->fields = ["AVG(`$column`) AS _a"];
+        $this->fields = ["AVG(" . $this->quoteColumn($column) . ") AS _a"];
         $row = $this->find();
         return (float) ($row['_a'] ?? 0);
     }
@@ -1362,7 +1375,7 @@ class Query
      */
     public function max(string $column): mixed
     {
-        $this->fields = ["MAX(`$column`) AS _a"];
+        $this->fields = ["MAX(" . $this->quoteColumn($column) . ") AS _a"];
         $row = $this->find();
         return $row['_a'] ?? null;
     }
@@ -1372,7 +1385,7 @@ class Query
      */
     public function min(string $column): mixed
     {
-        $this->fields = ["MIN(`$column`) AS _a"];
+        $this->fields = ["MIN(" . $this->quoteColumn($column) . ") AS _a"];
         $row = $this->find();
         return $row['_a'] ?? null;
     }
@@ -1442,10 +1455,15 @@ class Query
 
     public function insert(array $data): int
     {
-        $cols = array_keys($data);
-        $sql  = 'INSERT INTO `' . $this->table . '` (`'
-              . implode('`,`', $cols) . '`) VALUES ('
-              . rtrim(str_repeat('?, ', count($cols)), ', ') . ')';
+        $driver = $this->driver();
+        $cols   = array_keys($data);
+        $sql    = 'INSERT INTO ' . $driver->quoteTable($this->table) . ' ('
+                . implode(', ', array_map(fn (string $c) => $driver->quoteIdentifier($c), $cols)) . ') VALUES ('
+                . rtrim(str_repeat('?, ', count($cols)), ', ') . ')';
+        // 记录表名/主键，供驱动取自增主键时使用（SQL Server 走 SCOPE_IDENTITY()）
+        if (method_exists($this->connection, 'setInsertContext')) {
+            $this->connection->setInsertContext($this->table, $this->primaryKey ?? 'id');
+        }
         return $this->connection->insert($sql, array_values($data));
     }
 
@@ -1456,14 +1474,15 @@ class Query
 
     public function update(array $data): int
     {
-        $sets  = [];
-        $binds = [];
+        $driver = $this->driver();
+        $sets   = [];
+        $binds  = [];
         foreach ($data as $col => $val) {
-            $sets[]  = "`$col` = ?";
+            $sets[]  = $driver->quoteIdentifier($col) . ' = ?';
             $binds[] = $val;
         }
         [$whereSql, $whereBinds] = $this->whereSqlAndBindings();
-        $sql   = 'UPDATE `' . $this->table . '` SET ' . implode(', ', $sets) . $whereSql;
+        $sql   = 'UPDATE ' . $driver->quoteTable($this->table) . ' SET ' . implode(', ', $sets) . $whereSql;
         $binds = array_merge($binds, $whereBinds);
         return $this->connection->update($sql, $binds);
     }
@@ -1490,15 +1509,17 @@ class Query
             throw new \RuntimeException("increment/decrement 必须带 where 条件，避免全表更新");
         }
         [$whereSql, $whereBinds] = $this->whereSqlAndBindings();
-        $sql   = "UPDATE `{$this->table}` SET `{$column}` = `{$column}` {$op} ?" . $whereSql;
-        $binds = array_merge([$amount], $whereBinds);
+        $driver = $this->driver();
+        $col    = $driver->quoteIdentifier($column);
+        $sql    = 'UPDATE ' . $driver->quoteTable($this->table) . " SET {$col} = {$col} {$op} ?" . $whereSql;
+        $binds  = array_merge([$amount], $whereBinds);
         return $this->connection->update($sql, $binds);
     }
 
     public function delete(): int
     {
         [$whereSql, $binds] = $this->whereSqlAndBindings();
-        $sql = 'DELETE FROM `' . $this->table . '`' . $whereSql;
+        $sql = 'DELETE FROM ' . $this->driver()->quoteTable($this->table) . $whereSql;
         return $this->connection->delete($sql, $binds);
     }
 
@@ -1514,6 +1535,45 @@ class Query
             return $this->connection->select($sql, $bindings);
         }
         return $this->connection->statement($sql, $bindings);
+    }
+
+    /**
+     * 执行语句并返回【全部结果集】（多结果集支持）
+     *
+     * 存储过程 / 批处理语句常返回多个结果集，此方法把每个结果集收集起来返回：
+     *   [ 结果集1的行数组, 结果集2的行数组, ... ]
+     *
+     * 空结果集会被跳过，因此 $sets[0] 永远是「第一个有数据的结果集」。
+     *
+     * 用法：
+     *   $sets = DB::table('orders')->selectSets('EXEC dbo.sp_get_orders @shop_id = ?', [$shopId]);
+     *   $rows = $sets[0] ?? [];
+     *
+     * @return list<list<array<string,mixed>>>
+     */
+    public function selectSets(string $sql, array $bindings = []): array
+    {
+        if (method_exists($this->connection, 'selectSets')) {
+            return $this->connection->selectSets($sql, $bindings);
+        }
+        // 兜底：连接实现不支持多结果集时，用单结果集包一层
+        return [$this->connection->select($sql, $bindings)];
+    }
+
+    /**
+     * 执行语句并返回【全部结果集】的扁平行列表（多结果集行合并）
+     *
+     * @return list<array<string,mixed>>
+     */
+    public function selectAllRows(string $sql, array $bindings = []): array
+    {
+        $rows = [];
+        foreach ($this->selectSets($sql, $bindings) as $set) {
+            foreach ($set as $row) {
+                $rows[] = $row;
+            }
+        }
+        return $rows;
     }
 
     /**
@@ -1536,8 +1596,10 @@ class Query
                 $allBinds[] = $row[$c] ?? null;
             }
         }
-        $sql = 'INSERT INTO `' . $this->table . '` (`'
-             . implode('`,`', $cols) . '`) VALUES ' . implode(', ', $tuples);
+        $driver = $this->driver();
+        $sql    = 'INSERT INTO ' . $driver->quoteTable($this->table) . ' ('
+                . implode(', ', array_map(fn (string $c) => $driver->quoteIdentifier($c), $cols)) . ') VALUES '
+                . implode(', ', $tuples);
         $this->connection->statement($sql, $allBinds);
         return count($rows);
     }
@@ -1568,18 +1630,12 @@ class Query
                 $allBinds[] = $row[$c] ?? null;
             }
         }
-        $sql = 'INSERT INTO `' . $this->table . '` (`'
-             . implode('`,`', $cols) . '`) VALUES ' . implode(', ', $tuples);
-
-        if ($this->connection->getDriver() === 'mysql') {
-            $upd  = $update ?? $cols;
-            $sets = array_map(fn (string $c): string => "`{$c}` = VALUES(`{$c}`)", $upd);
-            $sql .= ' ON DUPLICATE KEY UPDATE ' . implode(', ', $sets);
-        } else {
-            // SQLite 旧版本不支持 excluded 关键字；用 INSERT OR REPLACE 实现整行 upsert。
-            // 语义：提供整行新值则覆盖，行为与“插入或全量更新”一致（主键/唯一冲突时替换）。
-            $sql = preg_replace('/^INSERT INTO/', 'INSERT OR REPLACE INTO', $sql, 1);
-        }
+        // UPSERT 的方言差异由驱动负责：
+        //   MySQL      → INSERT ... ON DUPLICATE KEY UPDATE
+        //   SQLite     → INSERT OR REPLACE INTO
+        //   PostgreSQL → INSERT ... ON CONFLICT (...) DO UPDATE
+        //   SQL Server → MERGE INTO ... USING (VALUES ...)
+        $sql = $this->driver()->compileUpsert($this->table, $cols, $uniqueBy, $update, count($rows));
         $this->connection->statement($sql, $allBinds);
         return count($rows);
     }

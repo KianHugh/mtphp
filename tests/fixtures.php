@@ -18,7 +18,7 @@ use Mtphp\Database\DB;
 /**
  * 内存 SQLite 连接器：把 PDO 操作适配成框架 Connector 契约
  */
-class SqliteConnector implements Connector
+class SqliteConnector implements Connector, \Mtphp\Database\MultiResultConnector
 {
     private \PDO $pdo;
 
@@ -51,6 +51,17 @@ class SqliteConnector implements Connector
         $this->bindTyped($s, $b);
         $s->execute();
         return $s->fetchAll();
+    }
+
+    /**
+     * 多结果集查询：SQLite 的 PDO 驱动只暴露首个结果集，
+     * 因此这里返回单元素数组（与 Connector 契约的兜底语义一致）。
+     *
+     * @return list<list<array<string,mixed>>>
+     */
+    public function selectSets(string $sql, array $b = []): array
+    {
+        return [$this->select($sql, $b)];
     }
 
     public function statement(string $sql, array $b = []): bool

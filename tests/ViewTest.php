@@ -38,6 +38,7 @@ class ViewTest extends TestCase
 
     protected function tearDown(): void
     {
+        Template::resetPaths();
         $this->rmrf($this->views);
         $this->rmrf($this->cache);
     }

@@ -53,6 +53,47 @@ return [
         //     'prefix'   => '',
         //     'persistent' => false,
         // ],
+
+        // ── 多数据库驱动示例（按需启用，driver 键决定方言）──
+        //
+        // 支持的 driver：mysql / pgsql / sqlite / sqlsrv
+        // 各驱动的 DSN、标识符引用、分页写法、UPSERT 方言、自增主键取法由驱动自动适配：
+        //   mysql  → 反引号 `name`；LIMIT n OFFSET m；ON DUPLICATE KEY UPDATE
+        //   pgsql  → 双引号 "name"；LIMIT n OFFSET m；ON CONFLICT ... DO UPDATE
+        //   sqlite → 反引号 `name`；LIMIT n OFFSET m；INSERT OR REPLACE
+        //   sqlsrv → 方括号 [name]；OFFSET n ROWS FETCH NEXT m ROWS ONLY；MERGE INTO
+        //
+        // PostgreSQL：
+        // 'pgsql' => [
+        //     'driver'   => 'pgsql',
+        //     'host'     => '127.0.0.1',
+        //     'port'     => 5432,
+        //     'dbname'   => 'test',
+        //     'username' => 'postgres',
+        //     'password' => '',
+        //     'prefix'   => '',
+        // ],
+        //
+        // SQL Server（依赖 pdo_sqlsrv 扩展）：
+        // 'sqlsrv' => [
+        //     'driver'   => 'sqlsrv',
+        //     'host'     => '127.0.0.1',
+        //     'port'     => 1433,
+        //     'dbname'   => 'test',
+        //     'username' => 'sa',
+        //     'password' => '',
+        //     'prefix'   => '',
+        //     // 自签证书 / 加密连接等附加项
+        //     'trust_server_certificate' => true,
+        //     'encrypt'                 => false,
+        // ],
+        //
+        // SQLite（文件库；'path' 省略即为内存库）：
+        // 'sqlite' => [
+        //     'driver' => 'sqlite',
+        //     'path'   => 'runtime/database.sqlite',
+        //     'prefix' => '',
+        // ],
     ],
 
     // 'read' => ['mysql_read'],   // 读写分离开关（启用后读操作路由到读库）

@@ -159,6 +159,12 @@ class App
         $this->router     = new Router($this->config, $this->root);
         $this->middleware = new Middleware();
 
+        // 约定式路由（多应用 / 多级控制器）：显式路由未命中时的兜底
+        $this->router->setResolver(new \Mtphp\Routing\ControllerResolver(
+            $this->root,
+            (array) $this->config->get('route.multi_app', [])
+        ));
+
         $this->container->instance('config', $this->config);
         $this->container->instance('router', $this->router);
         $this->container->instance('app', $this);
@@ -267,9 +273,17 @@ class App
             $pipeline->add($mw);
         }
 
-        return $pipeline->run($request, $core);
-    }
+        // 多应用：设置当前应用上下文（视图按应用隔离），请求结束后复位
+        // （常驻内存模式下必须复位，否则会跨请求串应用）
+        $app = $match['app'] ?? null;
+        \Mtphp\View\Template::setCurrentApp($app);
 
+        try {
+            return $pipeline->run($request, $core);
+        } finally {
+            \Mtphp\View\Template::setCurrentApp(null);
+        }
+    }
     /**
      * 根据路由动作生成处理器闭包
      */

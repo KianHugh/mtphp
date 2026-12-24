@@ -117,7 +117,13 @@ php bin/mtphp ai:doc --index && php bin/mtphp ai:doc --ask="如何定义路由�
 php bin/mtphp make:ai --desc="用户列表接口，支持分页" --name=User             # 自然语言生成代码（六类）
 php bin/mtphp make:ai --type=model --desc="文章模型" --name=Post -m           # 生成模型并联动建表迁移
 php bin/mtphp mcp                                                             # 启动 MCP 服务，对接 Claude/Cursor
+php bin/mtphp ai:init                                                         # 把 AI 协作指南（AGENTS.md）复制到项目根目录
 ```
+
+> **AI 协作指南**：框架随包附带 `AGENTS.md`（面向 AI 编程助手的应用开发说明书）与 `llms.txt`（精简索引）。
+> 安装框架后执行 `php bin/mtphp ai:init`，两份文件即落入你的项目根目录——
+> Claude Code / Cursor / Codex 等工具会自动读取 `AGENTS.md`，无需任何人工讲解，AI 即可按 mtphp 的
+> 目录约定、API 习惯与硬性约束（商标表述红线、零依赖等）正确开发业务功能。
 
 **`make:ai` 支持六类脚手架**：`controller` / `model` / `middleware` / `command` / `job` / `seed`，每类都有针对性系统提示词与落地目录；生成后自动 `php -l` 校验，采用"先写临时文件、校验通过才落盘"策略——语法错误只展示、绝不覆盖已有好文件。
 

@@ -15,7 +15,7 @@ namespace Mtphp\Database;
  *      · FPM/CLI：以“请求”为界（即 _fpm 键），由 DB::resetSticky() 在请求开始复位；
  *      · Swoole 常驻：以“协程”为界（按协程 ID 隔离），由 onRequest 调 DB::resetSticky($cid) 复位。
  */
-class ReadWriteConnection implements Connector
+class ReadWriteConnection implements Connector, MultiResultConnector
 {
     protected Connector $write;
 
@@ -96,6 +96,38 @@ class ReadWriteConnection implements Connector
         // 事务内 或 已发生写（sticky）时读主，否则读从
         $conn = ($this->shouldReadWrite() || $this->isSticky()) ? $this->write : $this->readConnector();
         return $conn->select($sql, $bindings);
+    }
+
+    /**
+     * 多结果集查询：走读连接（事务内 / sticky 时走主），语义与 select 一致
+     *
+     * @return list<list<array<string,mixed>>>
+     */
+    public function selectSets(string $sql, array $bindings = []): array
+    {
+        $conn = ($this->shouldReadWrite() || $this->isSticky()) ? $this->write : $this->readConnector();
+        if (method_exists($conn, 'selectSets')) {
+            return $conn->selectSets($sql, $bindings);
+        }
+        // 兜底：连接实现不支持多结果集时，用单结果集包一层
+        return [$conn->select($sql, $bindings)];
+    }
+
+    /**
+     * 调用存储过程：走写连接（过程通常含写操作）
+     *
+     * @param list<mixed>       $params
+     * @param list<string>|null $names
+     * @return list<list<array<string,mixed>>>
+     */
+    public function callProcedure(string $procedure, array $params = [], ?array $names = null): array
+    {
+        if (!method_exists($this->write, 'callProcedure')) {
+            throw new \RuntimeException('当前连接实现不支持存储过程调用');
+        }
+        $sets = $this->write->callProcedure($procedure, $params, $names);
+        $this->markSticky();
+        return $sets;
     }
 
     public function statement(string $sql, array $bindings = []): bool

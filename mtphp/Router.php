@@ -30,10 +30,26 @@ class Router
 
     protected string $root;
 
+    /** @var \Mtphp\Routing\ControllerResolver|null 约定式路由解析器（多应用 / 多级控制器） */
+    protected ?\Mtphp\Routing\ControllerResolver $resolver = null;
+
     public function __construct(Config $config, string $root)
     {
         $this->config = $config;
         $this->root   = $root;
+    }
+
+    /**
+     * 设置约定式路由解析器（显式路由未命中时的兜底）
+     */
+    public function setResolver(\Mtphp\Routing\ControllerResolver $resolver): void
+    {
+        $this->resolver = $resolver;
+    }
+
+    public function resolver(): ?\Mtphp\Routing\ControllerResolver
+    {
+        return $this->resolver;
     }
 
     public function get(string $uri, string|array|\Closure $action, array $middleware = [], ?string $name = null): void
@@ -217,6 +233,10 @@ class Router
     /**
      * 匹配路由；返回 [action, params, middleware] 或 null
      *
+     * 匹配顺序：
+     *  1. 显式路由（Route::get(...) 等）
+     *  2. 约定式路由（多应用 / 多级控制器，见 Mtphp\Routing\ControllerResolver）
+     *
      * @return array{action:mixed,params:array,middleware:list<string>}|null
      */
     public function dispatch(string $method, string $path): ?array
@@ -228,7 +248,7 @@ class Router
             if ($method === 'HEAD' && isset($this->routes['GET'])) {
                 $method = 'GET';
             } else {
-                return null;
+                return $this->dispatchConvention($path);
             }
         }
 
@@ -264,11 +284,38 @@ class Router
                     'action'     => $route['action'],
                     'params'     => $params,
                     'middleware' => $route['middleware'],
+                    'app'        => null,
                 ];
             }
         }
 
-        return null;
+        return $this->dispatchConvention($path);
+    }
+
+    /**
+     * 约定式路由兜底（多应用 / 多级控制器）
+     *
+     * 未启用或未命中时返回 null（上层按 404 处理）。
+     *
+     * @return array{action:mixed,params:array,middleware:list<string>,app:?string}|null
+     */
+    protected function dispatchConvention(string $path): ?array
+    {
+        if ($this->resolver === null || !$this->resolver->enabled()) {
+            return null;
+        }
+
+        $hit = $this->resolver->resolve($path);
+        if ($hit === null) {
+            return null;
+        }
+
+        return [
+            'action'     => $hit['action'],
+            'params'     => $hit['params'],
+            'middleware' => $hit['middleware'],
+            'app'        => $hit['app'],
+        ];
     }
 
     public function setRoutes(array $routes): void

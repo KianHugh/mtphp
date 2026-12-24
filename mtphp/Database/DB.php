@@ -132,6 +132,80 @@ class DB
         return self::connection()->select($sql, $bindings);
     }
 
+    /**
+     * 执行语句并返回【全部结果集】（多结果集支持）
+     *
+     * 存储过程 / 批处理语句常返回多个结果集：
+     *   - SQL Server 的 exec / call 可返回多个结果集；
+     *   - MySQL 的多语句也可能有多个结果集；
+     *   - PostgreSQL 的函数返回集结果集。
+     *
+     * 返回结构：外层数组的每个元素是一个结果集（结果集本身是「行数组」）：
+     *   [
+     *     [ ['id'=>1,'name'=>'a'], ['id'=>2,'name'=>'b'] ],   // 第 1 个结果集
+     *     [ ['total'=>2] ],                                  // 第 2 个结果集
+     *   ]
+     *
+     * 空结果集会被跳过，因此 $sets[0] 永远是「第一个有数据的结果集」。
+     *
+     * 用法：
+     *   $sets = DB::selectSets('EXEC dbo.sp_get_orders @shop_id = ?', [$shopId]);
+     *   $rows = $sets[0] ?? [];   // 第一个结果集的行
+     *
+     * @return list<list<array<string,mixed>>>
+     */
+    public static function selectSets(string $sql, array $bindings = [], ?string $connection = null): array
+    {
+        $conn = self::connection($connection);
+        if (method_exists($conn, 'selectSets')) {
+            return $conn->selectSets($sql, $bindings);
+        }
+        // 兜底：连接实现不支持多结果集时，用单结果集包一层
+        return [$conn->select($sql, $bindings)];
+    }
+
+    /**
+     * 执行语句并返回【全部结果集】的扁平行列表（多结果集行合并）
+     *
+     * @return list<array<string,mixed>>
+     */
+    public static function selectAllRows(string $sql, array $bindings = [], ?string $connection = null): array
+    {
+        $rows = [];
+        foreach (self::selectSets($sql, $bindings, $connection) as $set) {
+            foreach ($set as $row) {
+                $rows[] = $row;
+            }
+        }
+        return $rows;
+    }
+
+    /**
+     * 调用存储过程并返回【全部结果集】（多结果集支持的核心入口）
+     *
+     * 调用语法按驱动自动适配：
+     *   - SQL Server → EXEC 过程名 @param = ?, ...
+     *   - MySQL / PostgreSQL → CALL 过程名(?, ...)
+     *
+     * 参数按位置绑定；SQL Server 可传 $names 指定具名参数（需带 @ 前缀）。
+     *
+     * 用法：
+     *   $sets = DB::callProcedure('dbo.sp_get_orders', [$shopId], ['@shop_id']);
+     *   $rows = $sets[0] ?? [];
+     *
+     * @param list<mixed>       $params 过程参数值
+     * @param list<string>|null $names  参数名（仅 SQL Server 使用）
+     * @return list<list<array<string,mixed>>>
+     */
+    public static function callProcedure(string $procedure, array $params = [], ?array $names = null, ?string $connection = null): array
+    {
+        $conn = self::connection($connection);
+        if (method_exists($conn, 'callProcedure')) {
+            return $conn->callProcedure($procedure, $params, $names);
+        }
+        throw new \RuntimeException('当前连接实现不支持存储过程调用');
+    }
+
     public static function statement(string $sql, array $bindings = []): bool
     {
         return self::connection()->statement($sql, $bindings);

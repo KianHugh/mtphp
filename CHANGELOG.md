@@ -3,6 +3,13 @@
 本文件记录 MTPHP 的所有重要变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。
 
+## [未发布]
+
+### 新增（AI 协作文档）
+- 新增 `AGENTS.md`：面向 AI 编程助手（Claude Code / Cursor / Codex 等）的**框架速览与应用开发指南**。涵盖两种项目形态（源码仓库 / Composer 依赖安装）的目录对照、请求生命周期、路由/控制器/视图/数据库/模型/中间件/鉴权/队列/迁移/计划任务/AI 能力的准确代码速查、编码规范、硬性约束（商标表述红线、零依赖、版权）、验证方式与常见坑。用户安装框架后把它放到项目根目录，AI 即可零上下文正确开发业务功能。
+- 新增 `ai:init` 命令（`Mtphp\Console\Commands\AiInitCommand`）：一键把 `AGENTS.md` 与 `llms.txt` 从框架包复制到**用户项目根目录**（自动向上定位 composer.json 中 require 了 kianhugh/mtphp 的项目根，避免误写进 vendor 包内；已存在默认跳过，`--force` 覆盖，用于框架升级后同步最新文档）。
+- `llms.txt` 项目导航新增 `AGENTS.md` 条目；`README.md` AI 章节补充 `ai:init` 用法说明。
+
 ## [1.1.0] - 2026-11-05
 
 ### 新增（AI 原生能力，零依赖）

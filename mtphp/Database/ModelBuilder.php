@@ -53,6 +53,10 @@ class ModelBuilder extends Query
     {
         parent::__construct($connection, $prefix);
         $this->modelClass = $modelClass;
+        // 把模型的主键名传给 Query：驱动取自增主键时需要知道主键列
+        if (is_subclass_of($modelClass, Model::class) || $modelClass === Model::class) {
+            $this->setPrimaryKey($modelClass::primaryKey());
+        }
     }
 
     /**
