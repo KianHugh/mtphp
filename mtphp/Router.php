@@ -139,6 +139,7 @@ class Router
         $prefix     = '';
         $namePrefix = '';
         $ns         = '';
+        $app        = null;
         $mw         = $middleware;
 
         foreach ($this->groupStack as $g) {
@@ -149,6 +150,9 @@ class Router
             }
             if (!empty($g['namespace'])) {
                 $ns = $g['namespace'];
+            }
+            if (!empty($g['app'])) {
+                $app = $g['app'];
             }
         }
 
@@ -177,6 +181,7 @@ class Router
             'middleware' => $mw,
             'name'       => $fullName,
             'bindings'   => $this->bindings,
+            'app'        => $app,
         ];
     }
 
@@ -284,7 +289,7 @@ class Router
                     'action'     => $route['action'],
                     'params'     => $params,
                     'middleware' => $route['middleware'],
-                    'app'        => null,
+                    'app'        => $route['app'] ?? null,
                 ];
             }
         }
@@ -316,6 +321,44 @@ class Router
             'middleware' => $hit['middleware'],
             'app'        => $hit['app'],
         ];
+    }
+
+    /**
+     * 导入某个应用的独立路由缓存（按 method 合并进路由表，并重建命名路由）
+     *
+     * @param array<string,list<array>> $routes
+     */
+    public function importAppRoutes(array $routes): void
+    {
+        foreach ($routes as $method => $list) {
+            foreach ($list as $r) {
+                $this->routes[$method][] = $r;
+                if (!empty($r['name'])) {
+                    $this->named[$r['name']] = ['uri' => $r['uri'], 'params' => $r['params']];
+                }
+            }
+        }
+    }
+
+    /**
+     * 导出某个应用的路由缓存（仅含 app === $app 的非闭包路由）
+     */
+    public function exportAppCache(string $app, string $file): void
+    {
+        $exportable = [];
+        foreach ($this->routes as $method => $list) {
+            foreach ($list as $r) {
+                if (($r['app'] ?? null) !== $app || $r['action'] instanceof \Closure) {
+                    continue;
+                }
+                $exportable[$method][] = $r;
+            }
+        }
+        $dir = dirname($file);
+        if (!is_dir($dir)) {
+            mkdir($dir, 0755, true);
+        }
+        file_put_contents($file, '<?php return ' . var_export($exportable, true) . ';' . PHP_EOL);
     }
 
     public function setRoutes(array $routes): void

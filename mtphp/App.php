@@ -47,6 +47,9 @@ class App
     /** @var string 当前请求 ID（请求入口注入，错误响应与日志共用） */
     protected string $requestId = '';
 
+    /** @var string|null 当前请求命中的应用名（用于异常处理器定位；请求级复位） */
+    protected ?string $currentApp = null;
+
     public function __construct(string $root)
     {
         $this->root = rtrim($root, '/\\');
@@ -194,6 +197,10 @@ class App
             }
         }
 
+        // 多应用（务实模式）：按 apps 配置加载各应用的独立路由文件
+        //   app/<应用>/Routes/routes.php，自动加应用前缀并记录所属应用
+        $this->loadAppRoutes();
+
         // 框架内置安全中间件（默认开启，可在 config/app.php 的 security.* 关闭）
         // 注册在应用全局中间件之前 → 处于洋葱最外层，能包裹包括 CSRF 在内的全部响应。
         if ((bool) $this->config->get('security.headers', true)) {
@@ -230,27 +237,91 @@ class App
     }
 
     /**
+     * 加载各应用的独立路由文件（app/<应用>/Routes/routes.php）与独立缓存
+     *
+     * 仅当多应用约定式路由启用时生效。每个应用的路由自动套上应用前缀
+     * （默认 = 应用目录名小写，可用 apps.<name>.prefix 覆盖），并带上
+     * group 属性 app = 应用真实目录名；显式路由命中后同样可获得应用上下文。
+     *
+     * 独立缓存：runtime/cache/routes_<应用小写>.php，与主路由缓存分离，
+     * 主路由文件变更不影响应用路由缓存，反之亦然。
+     */
+    protected function loadAppRoutes(): void
+    {
+        $resolver = $this->router->resolver();
+        if ($resolver === null || !$resolver->enabled()) {
+            return;
+        }
+
+        $cacheOn   = (bool) $this->config->get('route.cache');
+        $cacheFile = $this->root . '/' . ltrim((string) $this->config->get('route.cache_file'), '/\\');
+        $cacheDir  = dirname($cacheFile);
+
+        foreach ($resolver->apps() as $app) {
+            if (!$resolver->appEnabled($app)) {
+                continue;
+            }
+            $meta      = $resolver->appMeta($app);
+            $dir       = (string) ($meta['dir'] ?? $app);
+            $routesRel = ltrim((string) ($meta['routes_file'] ?? 'Routes/routes.php'), '/\\');
+            $routesPhp = $this->root . '/app/' . $dir . '/' . $routesRel;
+            if (!is_file($routesPhp)) {
+                continue;
+            }
+
+            $prefix = '/' . trim((string) ($meta['prefix'] ?? strtolower($dir)), '/');
+            $appCache = $cacheDir . '/routes_' . strtolower($dir) . '.php';
+            $useCache = $cacheOn
+                && is_file($appCache)
+                && @filemtime($appCache) >= @filemtime($routesPhp);
+
+            if ($useCache) {
+                $this->router->importAppRoutes((array) require $appCache);
+                continue;
+            }
+
+            $attrs = ['prefix' => $prefix, 'app' => $dir];
+            $mws   = $resolver->appMiddlewares($dir);
+            if ($mws !== []) {
+                $attrs['middleware'] = $mws;
+            }
+            $this->router->group($attrs, function () use ($routesPhp): void {
+                require $routesPhp;
+            });
+            if ($cacheOn) {
+                $this->router->exportAppCache($dir, $appCache);
+            }
+        }
+    }
+
+    /**
      * 启动并输出响应（FPM / 内置服务器入口）
      */
     public function run(): void
     {
-        try {
-            $request  = Request::capture();
-            $this->currentRequest = $request;
-            // 请求 ID：贯穿日志链路与响应头，便于跨服务追踪
-            $this->requestId = $request->requestId();
-            Logger::setRequestId($this->requestId);
-
-            $response = $this->handle($request);
-        } catch (\Throwable $e) {
-            $response = $this->toErrorResponse($e);
-        }
-
-        // 所有响应都回传 X-Request-Id（错误响应也带上，便于排查）
-        if ($this->requestId !== '') {
-            $response->header('X-Request-Id', $this->requestId);
-        }
+        $request = Request::capture();
+        $response = $this->handleRequest($request);
         $response->send();
+    }
+
+    /**
+     * 处理请求并返回响应（含统一异常渲染），供 run() 与测试共用
+     */
+    public function handleRequest(Request $request): Response
+    {
+        $this->currentApp = null;
+        $this->currentRequest = $request;
+        // 请求 ID：贯穿日志链路与响应头，便于跨服务追踪
+        $this->requestId = $request->requestId();
+        Logger::setRequestId($this->requestId);
+
+        try {
+            return $this->handle($request);
+        } catch (\Throwable $e) {
+            return $this->toErrorResponse($e);
+        } finally {
+            $this->currentApp = null;
+        }
     }
 
     /**
@@ -258,9 +329,29 @@ class App
      */
     public function handle(Request $request): Response
     {
-        $match = $this->router->dispatch($request->method(), $request->path());
+        $resolver = $this->router->resolver();
+        $path     = $request->path();
+
+        // 多应用·域名绑定：Host 命中某应用时，视为该应用的请求。
+        // 若 URL 尚未带应用前缀，则前置该应用前缀再参与路由匹配，
+        // 使 admin.example.com/user 与 /admin/user 命中同一控制器/路由。
+        $domainApp = ($resolver !== null && $resolver->enabled())
+            ? $resolver->appByDomain((string) $request->header('host', ''))
+            : null;
+        if ($domainApp !== null && $resolver->appEnabled($domainApp)) {
+            $meta   = $resolver->appMeta($domainApp);
+            $prefix = '/' . trim((string) ($meta['prefix'] ?? strtolower($domainApp)), '/');
+            if ($prefix !== '/' && !preg_match('#^' . preg_quote($prefix, '#') . '(?:/|$)#', $path)) {
+                $path = rtrim($prefix, '/') . ($path === '/' ? '' : $path);
+            }
+        }
+
+        $match = $this->router->dispatch($request->method(), $path);
 
         if ($match === null) {
+            // 404 前也确定应用上下文，使应用级异常处理器可接管未匹配路径
+            $this->currentApp = $domainApp
+                ?? ($resolver !== null && $resolver->enabled() ? $resolver->appByPrefix($path) : null);
             throw new HttpException(404, 'Not Found: ' . $request->path());
         }
 
@@ -273,14 +364,26 @@ class App
             $pipeline->add($mw);
         }
 
-        // 多应用：设置当前应用上下文（视图按应用隔离），请求结束后复位
-        // （常驻内存模式下必须复位，否则会跨请求串应用）
-        $app = $match['app'] ?? null;
+        // 多应用：解析当前应用，设置视图隔离 + 应用级配置覆盖，请求结束复位
+        // （常驻内存模式下必须复位，否则会跨请求串应用/串配置）
+        $app = $match['app'] ?? $domainApp;
+        $this->currentApp = $app;
+        $configSnapshot   = $this->config->snapshot();
         \Mtphp\View\Template::setCurrentApp($app);
+
+        if ($app !== null && $resolver !== null && $resolver->appEnabled($app)) {
+            $meta      = $resolver->appMeta($app);
+            $dir       = (string) ($meta['dir'] ?? $app);
+            $configDir = trim((string) ($meta['config_dir'] ?? 'config'), '/\\');
+            if ($configDir !== '') {
+                $this->config->overlay($this->root . '/app/' . $dir . '/' . $configDir);
+            }
+        }
 
         try {
             return $pipeline->run($request, $core);
         } finally {
+            $this->config->restore($configSnapshot);
             \Mtphp\View\Template::setCurrentApp(null);
         }
     }
@@ -393,6 +496,13 @@ class App
 
     protected function toErrorResponse(\Throwable $e): Response
     {
+        // 多应用·应用级异常处理器：优先交给当前应用的 Handler 渲染，
+        // 返回 null 则回退框架默认逻辑（约定 App\<应用>\Exceptions\Handler::render）
+        $custom = $this->appExceptionResponse($e);
+        if ($custom !== null) {
+            return $custom;
+        }
+
         // 业务异常：直接渲染为统一 JSON 信封（业务码 + 数据）
         if ($e instanceof ApiException) {
             return (new Response())->json([
@@ -455,6 +565,40 @@ class App
         $body    = $this->renderErrorPage($code, $message);
         return (new Response($body, $code))
             ->header('Content-Type', 'text/html; charset=utf-8');
+    }
+
+    /**
+     * 调用当前应用的异常处理器（若存在），返回自定义 Response 或 null
+     */
+    protected function appExceptionResponse(\Throwable $e): ?Response
+    {
+        if ($this->currentApp === null || $this->currentRequest === null) {
+            return null;
+        }
+        $resolver = $this->router->resolver();
+        if ($resolver === null || !$resolver->appEnabled($this->currentApp)) {
+            return null;
+        }
+
+        $meta  = $resolver->appMeta($this->currentApp);
+        $dir   = (string) ($meta['dir'] ?? $this->currentApp);
+        $class = (string) ($meta['exception_handler'] ?? '');
+        if ($class === '') {
+            $class = 'App\\' . $dir . '\\Exceptions\\Handler';
+        }
+        if (!class_exists($class) || !method_exists($class, 'render')) {
+            return null;
+        }
+
+        $handler = $this->container->make($class);
+        $result  = $handler->render($e, $this->currentRequest);
+        if ($result instanceof Response) {
+            return $result;
+        }
+        if (is_string($result)) {
+            return new Response($result, 500);
+        }
+        return null;
     }
 
     /**

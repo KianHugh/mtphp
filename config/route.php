@@ -51,12 +51,26 @@ return [
          * 显式声明的应用
          *
          * 一般无需填写：框架会自动扫描 app/ 下的子目录（Controllers/Models/Views 等保留目录除外）
-         * 识别为独立应用。需要自定义目录名或额外配置时在此声明：
+         * 识别为独立应用。需要对应用做隔离配置时在此声明，支持以下键：
          *
          *   'apps' => [
-         *       'api'   => ['dir' => 'Api'],
-         *       'admin' => ['dir' => 'Admin', 'namespace_part' => 'Admin'],
+         *       'admin' => [
+         *           'dir'               => 'Admin',                 // 应用目录名（默认取键名）
+         *           'namespace_part'    => 'Admin',                 // 命名空间片段（默认取 dir）
+         *           'enable'            => true,                    // 应用开关，false 禁用
+         *           'prefix'            => 'admin',                 // URL 前缀（默认取键名小写）
+         *           'domain'            => 'admin.example.com',     // 绑定域名，支持 *.example.com
+         *           'middleware'        => [AdminAuth::class],      // 应用级中间件
+         *           'exception_handler' => App\Admin\Exceptions\Handler::class, // 应用级异常处理器
+         *           'config_dir'        => 'config',                // 应用级配置目录（相对应用根）
+         *           'routes_file'       => 'Routes/routes.php',     // 应用独立路由文件
+         *       ],
          *   ],
+         *
+         * 应用隔离能力（均为可选、默认关闭，见《使用手册》30.3.6）：
+         *   - 应用级配置：app/<应用>/config/*.php 覆盖全局 config/，请求结束自动复位；
+         *   - 应用独立路由：app/<应用>/Routes/routes.php 自动加应用前缀并单独缓存；
+         *   - 应用级中间件 / 异常处理器：App\<应用>\Exceptions\Handler::render(Throwable, Request)。
          */
         'apps' => [],
 

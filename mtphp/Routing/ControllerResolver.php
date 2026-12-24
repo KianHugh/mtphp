@@ -49,6 +49,9 @@ class ControllerResolver
     /** 应用目录名（小写）=> 是否已探测（避免重复 scandir） */
     protected bool $appMapLoaded = false;
 
+    /** 应用名（小写）=> 应用声明的配置元数据（apps 项 normalize 后结果） */
+    protected array $appMeta = [];
+
     /** 控制器类名（小写）=> 真实类名（用于大小写不敏感兜底） */
     protected static array $classIndex = [];
 
@@ -114,7 +117,105 @@ class ControllerResolver
     public function apps(): array
     {
         $this->loadAppMap();
-        return array_values($this->appMap);
+        $apps = [];
+        foreach ($this->appMap as $real) {
+            if ($this->appEnabled($real)) {
+                $apps[] = $real;
+            }
+        }
+        return array_values(array_unique($apps));
+    }
+
+    /**
+     * 取某个应用的声明元数据（enable / domain / prefix / middleware / exception_handler / config_dir / routes_file 等）
+     *
+     * 未显式声明的应用返回归一化默认元数据；应用不存在返回 []。
+     *
+     * @return array<string,mixed>
+     */
+    public function appMeta(string $app): array
+    {
+        $this->loadAppMap();
+        $key = strtolower($app);
+        return $this->appMeta[$key] ?? [];
+    }
+
+    /**
+     * 应用是否启用（apps.<name>.enable === false 为禁用；未声明默认启用）
+     */
+    public function appEnabled(string $app): bool
+    {
+        $meta = $this->appMeta($app);
+        return $meta === [] || (bool) ($meta['enable'] ?? true);
+    }
+
+    /**
+     * 根据请求 Host 反查绑定了该域名的应用（真实目录名）
+     *
+     * 支持精确域名与 *.example.com 通配（大小写不敏感，自动忽略端口）。
+     * 未命中返回 null。
+     */
+    public function appByDomain(string $host): ?string
+    {
+        $this->loadAppMap();
+        $host = strtolower(trim(explode(':', $host)[0]));
+        if ($host === '') {
+            return null;
+        }
+        foreach ($this->appMeta as $real => $meta) {
+            $domain = strtolower(trim((string) ($meta['domain'] ?? '')));
+            if ($domain === '') {
+                continue;
+            }
+            if ($domain === $host) {
+                return $meta['dir'];
+            }
+            if (str_starts_with($domain, '*.') && str_ends_with($host, substr($domain, 1))) {
+                return $meta['dir'];
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 根据 URL 首段（应用前缀）反查应用（真实目录名）
+     */
+    public function appByPrefix(string $prefix): ?string
+    {
+        $this->loadAppMap();
+        $key = strtolower(trim(explode('/', trim($prefix, '/'))[0], '/'));
+        if ($key === '' || !isset($this->appMap[$key])) {
+            return null;
+        }
+        $real = $this->appMap[$key];
+        return $this->appEnabled($real) ? $real : null;
+    }
+
+    /**
+     * 所有声明了 domain 的应用（小写应用名 => 域名）
+     *
+     * @return array<string,string>
+     */
+    public function domainMap(): array
+    {
+        $this->loadAppMap();
+        $map = [];
+        foreach ($this->appMeta as $real => $meta) {
+            if (($meta['domain'] ?? '') !== '') {
+                $map[$real] = (string) $meta['domain'];
+            }
+        }
+        return $map;
+    }
+
+    /**
+     * 应用级中间件（兼容 apps.<name>.middleware 与旧的 middleware[<name>] 两种配置）
+     *
+     * @return list<string>
+     */
+    public function appMiddlewares(string $app): array
+    {
+        return $this->appMiddleware($app);
     }
 
     // ------------------------------------------------------------------
@@ -161,8 +262,13 @@ class ControllerResolver
         $key   = strtolower($first);
 
         if ($key !== '' && isset($this->appMap[$key])) {
+            $real = $this->appMap[$key];
+            // 禁用的应用不参与约定路由解析
+            if (!$this->appEnabled($real)) {
+                return [null, $segments];
+            }
             // 显式声明的应用优先走配置里的名称映射
-            $name = $this->config['apps'][$first]['namespace_part'] ?? $this->appMap[$key];
+            $name = $this->appMeta($real)['namespace_part'] ?? $real;
             return [$name, array_slice($segments, 1)];
         }
 
@@ -179,10 +285,31 @@ class ControllerResolver
         }
         $this->appMapLoaded = true;
 
-        // 配置里显式声明的应用（可用于非标准目录名的应用）
+        // 配置里显式声明的应用（可用于非标准目录名 / 自定义 URL 前缀 / 域名绑定 / 开关）
         foreach ((array) ($this->config['apps'] ?? []) as $name => $meta) {
-            $real = is_array($meta) ? ($meta['dir'] ?? $name) : $name;
-            $this->appMap[strtolower((string) $name)] = (string) $real;
+            $name = (string) $name;
+            $meta = is_array($meta) ? $meta : [];
+            $real = (string) ($meta['dir'] ?? $name);
+            $urlKey = strtolower((string) ($meta['prefix'] ?? $name));
+            $this->appMap[$urlKey] = $real;
+            $normalized = array_merge([
+                'name'               => $name,
+                'dir'                => $real,
+                'namespace_part'     => $meta['namespace_part'] ?? $real,
+                'enable'             => true,
+                'domain'             => '',
+                'prefix'             => $urlKey,
+                'middleware'         => [],
+                'exception_handler'  => '',
+                'config_dir'         => 'config',
+                'routes_file'        => 'Routes/routes.php',
+            ], $meta, ['dir' => $real, 'prefix' => $urlKey]);
+            $this->appMeta[strtolower($real)] = $normalized;
+            // 命名空间片段与目录名不同时，也建立别名索引，便于按 resolve() 返回的 app 名查询
+            $nsKey = strtolower((string) $normalized['namespace_part']);
+            if ($nsKey !== strtolower($real)) {
+                $this->appMeta[$nsKey] = $normalized;
+            }
         }
 
         $appDir = $this->root . '/' . trim((string) ($this->config['app_dir'] ?? 'app'), '/\\');
@@ -202,9 +329,26 @@ class ControllerResolver
             if (in_array($lower, self::RESERVED_DIRS, true) || in_array($lower, $exclude, true)) {
                 continue;
             }
-            // 显式声明过的应用不覆盖
+            // 显式声明过的应用不覆盖；被显式禁用的应用不纳入自动扫描
+            if (isset($this->appMeta[$lower]) && !($this->appMeta[$lower]['enable'] ?? true)) {
+                continue;
+            }
             if (!isset($this->appMap[$lower])) {
                 $this->appMap[$lower] = $entry;
+            }
+            if (!isset($this->appMeta[$lower])) {
+                $this->appMeta[$lower] = [
+                    'name'              => $entry,
+                    'dir'               => $entry,
+                    'namespace_part'    => $entry,
+                    'enable'            => true,
+                    'domain'            => '',
+                    'prefix'            => $lower,
+                    'middleware'        => [],
+                    'exception_handler' => '',
+                    'config_dir'        => 'config',
+                    'routes_file'       => 'Routes/routes.php',
+                ];
             }
         }
     }
@@ -432,11 +576,17 @@ class ControllerResolver
      */
     protected function appMiddleware(?string $app): array
     {
-        if ($app === null) {
+        if ($app === null || !$this->appEnabled($app)) {
             return [];
         }
-        $all = (array) ($this->config['middleware'] ?? []);
-        return array_values(array_map('strval', (array) ($all[$app] ?? [])));
+        $all  = (array) ($this->config['middleware'] ?? []);
+        $meta = $this->appMeta($app);
+        // 兼容两种写法：旧的 middleware[<应用名>] 与新的 apps.<name>.middleware
+        $list = array_merge(
+            (array) ($all[$app] ?? []),
+            (array) ($meta['middleware'] ?? [])
+        );
+        return array_values(array_map('strval', $list));
     }
 
     // ------------------------------------------------------------------
