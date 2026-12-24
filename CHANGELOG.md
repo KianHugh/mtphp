@@ -3,6 +3,17 @@
 本文件记录 MTPHP 的所有重要变更。格式遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本 2.0.0](https://semver.org/lang/zh-CN/)。
 
+## [1.2.1] - 2026-12-24
+
+### 修复（PHP 8.0 兼容性）
+- 修复 `Mtphp\Database\Query` 中 first-class callable `$this->quoteColumn(...)`（PHP 8.1 语法）导致 PHP 8.0 解析报错、数据库相关测试集体失败的问题，改用箭头函数。
+- `helpers.php` 新增 `array_is_list()` polyfill 并移除 `abort()` 的 `never` 返回类型（均为 PHP 8.1 特性），保证 `Support\Xml` / `Support\Csv` 等在 8.0 下可用。
+- `ValidationException` 移除无效的 `use RuntimeException` 并改用 `\RuntimeException`，消除 PHP 8.0 下的 use 告警。
+- `tests/fixtures.php` 在 PHP 8.0 下依据 `getColumnMeta()` 还原数值列类型，对齐 8.1+ `pdo_sqlite` 原生类型返回行为。
+- `tests/RequestValidateTest` 反射私有属性补充 `setAccessible(true)`（PHP 8.0 必需）；`tests/QueryFromSubTest` 删除无效的 `use PDO`。
+- `AGENTS.md` 新增《版本管理与发布约定（项目记忆）》章节，固化版本递增规则、发版流程、PHP 8.0 兼容底线与凭据安全红线。
+- 验证：PHP 8.0 / 8.1 / 8.2 / 8.3 / 8.4 五版本 CI 全绿，670 用例全通过。
+
 ## [1.2.0] - 2026-12-24
 
 ### 新增（多数据库驱动）

@@ -245,6 +245,17 @@ php bin/mtphp mcp                  # MCP 服务：让 Claude/Cursor 直接"驾�
 - 在线文档：<http://mtphp.msiyu.com/docs>
 - 框架自带 RAG 问答：`php bin/mtphp ai:doc --ask="你的问题"`（先 `--index` 建索引）。
 
+## 10. 版本管理与发布约定（项目记忆）
+
+> 本节为所有协作者与 AI 助手共享的项目约定，随仓库分发。修改版本号或发版前务必遵守。
+
+- **版本号格式**：`vMAJOR.MINOR.PATCH`（语义化版本）。当前处于 `1.2.x` 系列，后续版本按 PATCH 位依次递增：`v1.2.1` → `v1.2.2` → …；不跳跃、不回退。
+- **递增判定**：Bug 修复、兼容性修补、文档与测试补充递增 PATCH 位；新增向后兼容功能递增 MINOR 位；破坏性变更递增 MAJOR 位。
+- **发版前置条件**：GitHub Actions `CI` 在 PHP 8.0 / 8.1 / 8.2 / 8.3 / 8.4 五个版本全绿，`php tests/run.php` 全通过。
+- **发版流程**：更新 `CHANGELOG.md` → 提交 → 打 annotated tag（如 `git tag -a v1.2.1 -m "..."`，标签指向含本次变更的提交）→ `git push origin main` 与 `git push origin v1.2.1` → 同步 Gitee（`git push gitee main`、`git push gitee v1.2.1`）→ 用带 `Contents: Read and write` 权限的凭证创建对应的 GitHub Release。
+- **最低 PHP 版本**：PHP ≥ 8.0。核心与测试代码**禁止**使用 PHP 8.1+ 才有的语法/函数/行为（如 first-class callable `foo(...)`、`array_is_list()`、`never` 返回类型、`readonly`/`enum`、反射默认可访问私有成员、`pdo_sqlite` 原生数值类型返回等）；确需使用时必须提供 8.0 兼容写法或 polyfill，并在测试夹具中对齐行为。
+- **凭据安全（红线）**：GitHub PAT、各类 API Token、`.env`、真实密钥**只存本地**（如用户主目录下的私有配置文件），**严禁**写入本仓库任何文件、提交信息、Release 说明或公开发布内容；仓库内不保存任何访问令牌，需要调用 GitHub API 时由本机临时注入。
+
 ---
 
 *本文件由框架随包分发（`ai:init` 可一键复制到你的项目根目录）。若与最新版《使用手册》冲突，以手册与代码为准。*
