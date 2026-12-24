@@ -37,3 +37,11 @@ index.html
 
 # Windows 保留设备名文件（CLI 重定向误生成，无法删除，本地排除即可）
 /nul
+
+# 内部开发约定 / 规则 / 文档：仅本地维护，不进入开源版本库
+AGENTS.md
+CHANGELOG.md
+CONTRIBUTING.md
+COPYRIGHT
+DESIGN.md
+SECURITY.md
