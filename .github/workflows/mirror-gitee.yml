@@ -20,15 +20,24 @@ jobs:
           set -e
           # 1. 写入专用 Gitee 部署密钥（仅 Gitee 可见，与本地日常用钥分离）
           mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
           printf '%s\n' "$GITEE_KEY" > ~/.ssh/id_ed25519
           chmod 600 ~/.ssh/id_ed25519
-          ssh-keyscan -t ed25519 gitee.com >> ~/.ssh/known_hosts 2>/dev/null || true
 
-          # 2. 以公开 HTTPS 完整镜像 clone GitHub（无需鉴权）
+          # 2. 写入 Gitee 固定主机公钥（pinning）：CI runner 上 ssh-keyscan 偶发失败时，
+          #    仅依赖 keyscan 会导致 known_hosts 为空 → "Host key verification failed"。
+          #    这里先固定写入 Gitee 的 ed25519 主机公钥保底，再尝试 keyscan 补充 rsa/ed25519。
+          printf '%s\n' 'gitee.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEKxHSJ7084RmkJ4YdEi5tngynE8aZe2uEoVVsB/OvYN' > ~/.ssh/known_hosts
+          ssh-keyscan -t ed25519,rsa gitee.com >> ~/.ssh/known_hosts 2>/dev/null || true
+
+          # 显式指定密钥与 known_hosts，避免受 runner 全局 ssh 配置影响，仍保持严格主机校验
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/id_ed25519 -o UserKnownHostsFile=~/.ssh/known_hosts -o StrictHostKeyChecking=yes"
+
+          # 3. 以公开 HTTPS 完整镜像 clone GitHub（无需鉴权）
           rm -rf /tmp/mtphp-mirror
           git clone --mirror https://github.com/KianHugh/mtphp.git /tmp/mtphp-mirror
           cd /tmp/mtphp-mirror
 
-          # 3. 推送镜像到 Gitee（--mirror 同步所有分支/标签，并删除 Gitee 多余引用）
+          # 4. 推送镜像到 Gitee（--mirror 同步所有分支/标签，并删除 Gitee 多余引用）
           git remote set-url --push origin git@gitee.com:kianhugh/mtphp.git
           git push --mirror
